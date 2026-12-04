@@ -1,0 +1,58 @@
+name: Daily Chartink & NSE Download
+on:
+  schedule:
+    # Runs at 11:00 UTC = 4:30 PM IST every day.
+    # Adjust the time as needed — cron is always in UTC.
+    - cron: "0 11 * * *"
+  workflow_dispatch: {}  # lets you also trigger it manually from the Actions tab
+jobs:
+  download-and-upload:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install Google Chrome
+        uses: browser-actions/setup-chrome@v1
+      - name: Install Python dependencies
+        run: pip install -r requirements.txt
+      - name: Run downloader script
+        env:
+          CHARTINK_EMAIL: ${{ secrets.CHARTINK_EMAIL }}
+          CHARTINK_PASSWORD: ${{ secrets.CHARTINK_PASSWORD }}
+        run: python chartink_nse_downloader_cloud.py
+        continue-on-error: true   # so we still upload logs/whatever downloaded even on failure
+        id: run_script
+      - name: Install rclone
+        run: curl https://rclone.org/install.sh | sudo bash
+      - name: Set up rclone config
+        run: |
+          mkdir -p ~/.config/rclone
+          echo "${{ secrets.RCLONE_CONFIG_B64 }}" | base64 -d > ~/.config/rclone/rclone.conf
+      - name: Upload downloaded files to OneDrive
+        run: |
+          # "onedrive" here must match the remote name inside your rclone.conf.
+          # No per-day subfolder — chartink1/chartink2/price_file are fixed
+          # folders on OneDrive, and each day's file (already date-stamped in
+          # its filename) just gets added inside the matching folder, same as
+          # the original PC setup (Chartink1 / Chartink / Price File).
+          rclone copy ./downloads/chartink1 "onedrive:ChartinkNSE/chartink1" -v
+          rclone copy ./downloads/chartink2 "onedrive:ChartinkNSE/chartink2" -v
+          rclone copy ./downloads/price_file "onedrive:ChartinkNSE/price_file" -v
+      - name: Upload logs & debug snapshots as GitHub artifact (for troubleshooting)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: run-logs-${{ github.run_id }}
+          path: |
+            chartink_nse.log
+            debug/**
+          if-no-files-found: ignore
+          retention-days: 14
+      - name: Fail the workflow if the script reported failures
+        if: steps.run_script.outcome == 'failure'
+        run: exit 1
