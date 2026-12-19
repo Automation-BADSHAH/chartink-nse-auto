@@ -40,9 +40,17 @@ jobs:
           # folders on OneDrive, and each day's file (already date-stamped in
           # its filename) just gets added inside the matching folder, same as
           # the original PC setup (Chartink1 / Chartink / Price File).
-          rclone copy ./downloads/chartink1 "onedrive:ChartinkNSE/chartink1" -v
-          rclone copy ./downloads/chartink2 "onedrive:ChartinkNSE/chartink2" -v
-          rclone copy ./downloads/price_file "onedrive:ChartinkNSE/price_file" -v
+          #
+          # A local folder only exists if that download actually succeeded,
+          # so we skip empty/missing ones instead of crashing rclone.
+          for d in chartink1 chartink2 price_file; do
+            if [ -d "downloads/$d" ] && [ -n "$(ls -A "downloads/$d")" ]; then
+              echo "Uploading downloads/$d ..."
+              rclone copy "./downloads/$d" "onedrive:ChartinkNSE/$d" -v
+            else
+              echo "Skipping $d: folder missing or empty (that download failed earlier)"
+            fi
+          done
       - name: Upload logs & debug snapshots as GitHub artifact (for troubleshooting)
         if: always()
         uses: actions/upload-artifact@v4
