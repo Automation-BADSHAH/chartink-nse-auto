@@ -2,6 +2,7 @@ import os
 import time
 import zipfile
 import logging
+import requests
 from datetime import date
 from selenium import webdriver
 from selenium.webdriver.common.by import By
@@ -322,16 +323,35 @@ def _try_download_nse_once(driver, config):
 
 
 def download_nse_bhavcopy(driver, config):
-    last_reason = "unknown error"
+    """NSE website GitHub server ko block karti hai, isliye archive se seedha download."""
+    today = date.today()
+    url = ("https://nsearchives.nseindia.com/content/cm/"
+           f"BhavCopy_NSE_CM_0_0_0_{today:%Y%m%d}_F_0000.csv.zip")
+    headers = {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                      "(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+        "Accept": "*/*",
+        "Referer": "https://www.nseindia.com/",
+    }
+    os.makedirs(config["download_dir"], exist_ok=True)
+    zip_path = os.path.join(config["download_dir"], "bhavcopy.zip")
     for attempt in range(1, MAX_DOWNLOAD_RETRIES + 1):
-        path, reason = _try_download_nse_once(driver, config)
-        if path:
-            logger.info(f"[OK] NSE CSV file saved and verified: {path}")
-            return path
-        last_reason = reason
+        try:
+            r = requests.get(url, headers=headers, timeout=60)
+            if r.status_code == 200:
+                with open(zip_path, "wb") as f:
+                    f.write(r.content)
+                path = unzip_and_keep_csv(zip_path, config["filename_prefix"])
+                ok, reason = verify_file(path, config["expected_ext"])
+                if ok:
+                    logger.info(f"[OK] NSE CSV file saved: {path}")
+                    return path
+            else:
+                reason = f"HTTP {r.status_code} (404 = file abhi publish nahi hui / holiday, 403 = block)"
+        except Exception as e:
+            reason = str(e)
         logger.error(f"[RETRY {attempt}/{MAX_DOWNLOAD_RETRIES}] NSE Bhavcopy failed: {reason}")
         time.sleep(5)
-    logger.error(f"[FAIL] NSE Bhavcopy: giving up after {MAX_DOWNLOAD_RETRIES} attempts ({last_reason})")
     return None
 
 
